@@ -728,6 +728,79 @@ def Page():
             background: #ffffff;
         }
         .taoyuan-metric-value { font-size: 1.35rem; font-weight: 700; }
+        html, body, .v-application {
+            max-width: 100%;
+            overflow-x: clip;
+        }
+        .taoyuan-page {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+        @media (max-width: 600px) {
+            .v-main__wrap,
+            .v-content__wrap,
+            .v-container,
+            .v-row,
+            .v-col {
+                min-width: 0;
+                max-width: 100%;
+            }
+            .v-main__wrap,
+            .v-content__wrap,
+            .v-container {
+                width: 100%;
+                padding-left: 8px;
+                padding-right: 8px;
+                overflow-x: clip;
+            }
+            .v-row {
+                margin-left: 0;
+                margin-right: 0;
+            }
+            .v-col {
+                padding: 4px;
+            }
+            .taoyuan-metric {
+                flex: 0 0 50%;
+                max-width: 50%;
+                margin: 4px 0;
+                padding: 8px;
+            }
+            .taoyuan-metric-value {
+                font-size: 1.15rem;
+            }
+            .taoyuan-chart {
+                flex: 0 0 100%;
+                max-width: 100%;
+            }
+            .taoyuan-page h1,
+            h1 {
+                font-size: 1.45rem;
+                line-height: 1.35;
+                overflow-wrap: anywhere;
+            }
+            .taoyuan-page h2,
+            h2 {
+                font-size: 1.25rem;
+                line-height: 1.35;
+            }
+            .leaflet-container {
+                height: 390px !important;
+            }
+            .leaflet-control {
+                max-width: calc(100% - 16px);
+            }
+            .plotly-graph-div,
+            .js-plotly-plot,
+            .plot-container,
+            .svg-container {
+                width: 100% !important;
+                max-width: 100% !important;
+                min-width: 0 !important;
+            }
+        }
         """
     )
 
@@ -832,9 +905,9 @@ def Page():
         margin={"l": 20, "r": 20, "t": 55, "b": 20},
     )
     with solara.ColumnsResponsive(12, medium=6):
-        with solara.Column():
+        with solara.Column(classes=["taoyuan-chart"]):
             solara.FigurePlotly(狀態圖)
-        with solara.Column():
+        with solara.Column(classes=["taoyuan-chart"]):
             solara.FigurePlotly(可借圖)
 
     solara.Markdown(

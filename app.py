@@ -18,8 +18,8 @@ DATA_PATH = Path(__file__).parent / "data" / "w3_youbike_long.csv"
 # 讀檔放在元件外面：App 啟動時只讀一次，切換選項時不會重新讀檔。
 # sno、act 指定為字串，避免被自動轉成整數（W3 的 read_json 陷阱，read_csv 也一樣）。
 
-df = pd.read_csv(DATA_PATH, dtype={"sno": str, "act": str})
-df = df[df["act"] == "1"]  # 只看營運中的站
+全部資料 = pd.read_csv(DATA_PATH, dtype={"sno": str, "act": str})
+df = 全部資料[全部資料["act"] == "1"]  # 分析圖表只看營運中的站
 
 行政區們 = sorted(df["sarea"].unique())
 時段們 = sorted(df["時段"].unique())
@@ -32,6 +32,20 @@ df = df[df["act"] == "1"]  # 只看營運中的站
     "7–10 輛": "#c3b369",
     "11 輛以上": "#fee838",
     "無資料": "#808080",
+}
+狀態樣式 = {
+    "空車": {"顏色": "#0072B2", "文字": "空", "形狀": "border-radius: 50%;"},
+    "滿站": {"顏色": "#E69F00", "文字": "滿", "形狀": "border-radius: 2px;"},
+    "正常": {
+        "顏色": "#009E73",
+        "文字": "正",
+        "形狀": "clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);",
+    },
+    "暫停營運": {
+        "顏色": "#D55E00",
+        "文字": "停",
+        "形狀": "clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);",
+    },
 }
 
 # reactive：值改變時，用到它的元件會自動重新執行。
@@ -56,16 +70,40 @@ def 可借車級距(車數):
 
 
 def 指定行政區時段站點(資料, 行政區名稱, 時段值):
-    """取得目前選定行政區與時段的所有營運站點，不套用空站門檻。"""
+    """取得目前選定行政區與時段的站點，不套用空站門檻。"""
     站點 = 資料[
         (資料["sarea"] == 行政區名稱) & (資料["時段"] == 時段值)
     ].copy()
     站點["可借車級距"] = 站點["available_rent_bikes"].apply(可借車級距)
+    站點["站點狀態"] = 站點.apply(判斷站點狀態, axis=1)
     return 站點
 
 
+def 判斷站點狀態(站):
+    """依營運代碼與可借、可還數量分類站點狀態。"""
+    if 站["act"] != "1":
+        return "暫停營運"
+    if 站["available_rent_bikes"] == 0:
+        return "空車"
+    if 站["available_return_bikes"] == 0:
+        return "滿站"
+    return "正常"
+
+
+def 建立狀態圖示(狀態):
+    """建立同時以顏色、形狀與文字區分的站點圖示。"""
+    樣式 = 狀態樣式[狀態]
+    return (
+        f'<div style="width:28px;height:28px;display:flex;align-items:center;'
+        f'justify-content:center;background:{樣式["顏色"]};color:#ffffff;'
+        f'border:2px solid #ffffff;box-shadow:0 1px 4px #333;'
+        f'font-size:12px;font-weight:700;{樣式["形狀"]}">'
+        f'{樣式["文字"]}</div>'
+    )
+
+
 def 建立站點地圖(站點):
-    """建立以可借車數級距著色的互動式站點地圖。"""
+    """建立以營運狀態呈現的互動式站點地圖。"""
     有座標站點 = 站點.dropna(subset=["latitude", "longitude"])
     if 有座標站點.empty:
         return None, len(站點)
@@ -98,33 +136,48 @@ def 建立站點地圖(站點):
         地圖.zoom = 16
 
     for _, 站 in 有座標站點.iterrows():
-        車數 = 站["available_rent_bikes"]
-        車數文字 = "資料缺漏" if pd.isna(車數) else f"{int(車數)} 輛"
+        狀態 = 站["站點狀態"]
+        可借數 = 站["available_rent_bikes"]
+        可還數 = 站["available_return_bikes"]
+        可借文字 = "資料缺漏" if pd.isna(可借數) else f"{int(可借數)} 輛"
+        可還文字 = "資料缺漏" if pd.isna(可還數) else f"{int(可還數)} 個"
         站名 = html.escape(str(站["sna"]))
         popup = ipywidgets.HTML(
-            value=f"<b>站名：</b>{站名}<br><b>可借車數：</b>{車數文字}"
+            value=(
+                f"<b>站名：</b>{站名}<br><b>狀態：</b>{狀態}"
+                f"<br><b>可借車數：</b>{可借文字}"
+                f"<br><b>可還車位：</b>{可還文字}"
+            )
         )
         地圖.add(
-            ipyleaflet.CircleMarker(
+            ipyleaflet.Marker(
                 location=(站["latitude"], 站["longitude"]),
-                radius=7,
-                color="#ffffff",
-                weight=2,
-                fill_color=級距顏色[站["可借車級距"]],
-                fill_opacity=0.9,
+                icon=ipyleaflet.DivIcon(
+                    html=建立狀態圖示(狀態),
+                    icon_size=(28, 28),
+                    icon_anchor=(14, 14),
+                    class_name="station-status-icon",
+                ),
                 title=str(站["sna"]),
                 popup=popup,
             )
         )
 
-    圖例 = {級距: 級距顏色[級距] for 級距 in 級距順序}
-    if "無資料" in 有座標站點["可借車級距"].values:
-        圖例["無資料"] = 級距顏色["無資料"]
-    地圖.add_legend(
-        title="可借車數",
-        legend_dict=圖例,
-        position="bottomright",
+    圖例項目 = "".join(
+        "<div style='display:flex;align-items:center;gap:8px;'>"
+        f"{建立狀態圖示(狀態)}<span>{狀態}</span></div>"
+        for 狀態 in 狀態樣式
     )
+    圖例HTML = ipywidgets.HTML(
+        value=(
+            "<div style='background:#ffffff;padding:8px 10px;border:1px solid #777;"
+            "border-radius:4px;color:#222;font-size:13px;'>"
+            "<strong>站點狀態</strong>"
+            f"<div style='display:grid;gap:4px;margin-top:6px;'>{圖例項目}</div>"
+            "</div>"
+        )
+    )
+    地圖.add(ipyleaflet.WidgetControl(widget=圖例HTML, position="bottomright"))
     return 地圖, len(站點) - len(有座標站點)
 
 
@@ -339,7 +392,8 @@ def Page():
         )
 
         站點 = 指定行政區時段站點(df, 行政區.value, 時段.value)
-        地圖, 無座標站數 = 建立站點地圖(站點)
+        地圖站點 = 指定行政區時段站點(全部資料, 行政區.value, 時段.value)
+        地圖, 無座標站數 = 建立站點地圖(地圖站點)
         solara.Markdown(f"## {行政區.value}・{時段.value}站點分布")
         with solara.ColumnsResponsive(12, medium=6):
             with solara.Column(classes=["responsive-visual"]):

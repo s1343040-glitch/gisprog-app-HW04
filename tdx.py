@@ -30,7 +30,7 @@ API_BASE = "https://tdx.transportdata.tw/api/basic/v2/Bike"
 站點快取小時 = 24  # 站點位置很少變動，一天抓一次就好
 失敗後等幾分鐘 = 10  # 失敗後仍遵守每 10 分鐘一次的更新間隔
 更新時段 = ((7, 10), (16, 21))  # Asia/Taipei 本地時間，結束時間不包含
-測試延長結束 = datetime(2026, 12, 6, 22, 0, tzinfo=TW)
+測試延長結束 = datetime(2026, 12, 6, 23, 0, tzinfo=TW)
 
 # $select：只拿 App 用得到的欄位，傳輸量比較小（臺中市即時資料 gzip 後 29.8 KB → 19.1 KB，2026-11-19 實測）
 即時欄位 = "StationUID,ServiceStatus,AvailableRentBikes,AvailableReturnBikes,SrcUpdateTime,UpdateTime"
@@ -51,7 +51,7 @@ def 取得更新時段(現在=None):
         現在 = 現在.astimezone(TW)
 
     if 現在.date() == 測試延長結束.date() and 現在 < 測試延長結束:
-        return ((7, 10), (16, 22))
+        return ((7, 10), (16, 23))
     return 更新時段
 
 

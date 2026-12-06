@@ -30,6 +30,7 @@ API_BASE = "https://tdx.transportdata.tw/api/basic/v2/Bike"
 站點快取小時 = 24  # 站點位置很少變動，一天抓一次就好
 失敗後等幾分鐘 = 10  # 失敗後仍遵守每 10 分鐘一次的更新間隔
 更新時段 = ((7, 10), (16, 21))  # Asia/Taipei 本地時間，結束時間不包含
+測試延長結束 = datetime(2026, 12, 6, 22, 0, tzinfo=TW)
 
 # $select：只拿 App 用得到的欄位，傳輸量比較小（臺中市即時資料 gzip 後 29.8 KB → 19.1 KB，2026-11-19 實測）
 即時欄位 = "StationUID,ServiceStatus,AvailableRentBikes,AvailableReturnBikes,SrcUpdateTime,UpdateTime"
@@ -41,6 +42,25 @@ _鎖 = threading.Lock()  # 同一時間只讓一個使用者去更新快取，�
 呼叫紀錄 = []  # 這次啟動後的每一次 API 呼叫（時間、種類、狀態碼、gzip KB），用來核對會員中心的使用統計
 
 
+def 取得更新時段(現在=None):
+    """取得目前有效的更新時段；測試延長只在指定日期、截止時間前生效。"""
+    現在 = 現在 or datetime.now(TW)
+    if 現在.tzinfo is None:
+        現在 = 現在.replace(tzinfo=TW)
+    else:
+        現在 = 現在.astimezone(TW)
+
+    if 現在.date() == 測試延長結束.date() and 現在 < 測試延長結束:
+        return ((7, 10), (16, 22))
+    return 更新時段
+
+
+def 更新時段文字(現在=None):
+    """回傳目前有效更新時段的畫面文字。"""
+    時段文字 = [f"{開始:02d}:00–{結束:02d}:00" for 開始, 結束 in 取得更新時段(現在)]
+    return "、".join(時段文字)
+
+
 def 下一次更新時間(現在=None, 間隔分鐘=快取分鐘):
     """回傳依台北時間計算的下一個更新時間；通勤時段外跳到下一個時段。"""
     現在 = 現在 or datetime.now(TW)
@@ -49,7 +69,7 @@ def 下一次更新時間(現在=None, 間隔分鐘=快取分鐘):
     else:
         現在 = 現在.astimezone(TW)
 
-    for 開始小時, 結束小時 in 更新時段:
+    for 開始小時, 結束小時 in 取得更新時段(現在):
         開始 = 現在.replace(hour=開始小時, minute=0, second=0, microsecond=0)
         結束 = 現在.replace(hour=結束小時, minute=0, second=0, microsecond=0)
         if 開始 <= 現在 < 結束:
@@ -57,13 +77,13 @@ def 下一次更新時間(現在=None, 間隔分鐘=快取分鐘):
             if 預計更新 < 結束:
                 return 預計更新
 
-    for 開始小時, _ in 更新時段:
+    for 開始小時, _ in 取得更新時段(現在):
         開始 = 現在.replace(hour=開始小時, minute=0, second=0, microsecond=0)
         if 現在 < 開始:
             return 開始
 
     明天 = 現在 + timedelta(days=1)
-    開始小時 = 更新時段[0][0]
+    開始小時 = 取得更新時段(現在)[0][0]
     return 明天.replace(hour=開始小時, minute=0, second=0, microsecond=0)
 
 
@@ -193,12 +213,17 @@ def _更新站點(快取, 縣市, 現在):
 
 def _更新即時(快取, 縣市, 現在):
     """到了下次更新時間才呼叫 API。成功就換掉舊資料；失敗就保留上一次成功的資料，並記下錯誤。"""
+    if "即時" not in 快取:
+        快取["即時"] = _整理即時(_讀快照("Availability", 縣市))
+        快取["抓取時間"] = None
+        快取["錯誤"] = None
+
     if 現在 < 快取.get("下次更新", 現在):
         return
     if not any(
         現在.replace(tzinfo=None).time() >= datetime(現在.year, 現在.month, 現在.day, 開始).time()
         and 現在.replace(tzinfo=None).time() < datetime(現在.year, 現在.month, 現在.day, 結束).time()
-        for 開始, 結束 in 更新時段
+        for 開始, 結束 in 取得更新時段(現在)
     ):
         快取["下次更新"] = 下一次更新時間(現在)
         return

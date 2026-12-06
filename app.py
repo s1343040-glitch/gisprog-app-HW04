@@ -667,11 +667,15 @@ def 建立桃園站點地圖(站點):
     for _, 站 in 有座標站點.iterrows():
         狀態 = 站["狀態"]
         站名 = html.escape(str(站["站名"]))
+        站點代碼 = html.escape(str(站.get("站點代碼") or "資料缺漏"))
         popup = ipywidgets.HTML(
             value=(
-                f"<b>站名：</b>{站名}<br><b>狀態：</b>{狀態}"
+                f"<b>站點代碼：</b>{站點代碼}<br><b>站名：</b>{站名}"
+                f"<br><b>狀態：</b>{狀態}"
                 f"<br><b>可借車：</b>{數量顯示(站['可借車'], '輛')}"
                 f"<br><b>可還空位：</b>{數量顯示(站['可還空位'], '格')}"
+                f"<br><b>車柱容量：</b>{數量顯示(站['車柱數'], '格')}"
+                f"<br><b>該站 UpdateTime：</b>{時間顯示(站['UpdateTime'])}"
             )
         )
         地圖.add(
@@ -730,15 +734,14 @@ def Page():
     頁面脈動 = solara.use_reactive(0)
 
     def 啟動頁面定時檢查():
-        async def 定時檢查():
-            while True:
-                await asyncio.sleep(60)
-                頁面脈動.value += 1
+        async def 單次檢查():
+            await asyncio.sleep(60)
+            頁面脈動.value += 1
 
-        工作 = asyncio.get_running_loop().create_task(定時檢查())
+        工作 = asyncio.get_running_loop().create_task(單次檢查())
         return 工作.cancel
 
-    solara.use_effect(啟動頁面定時檢查, [])
+    solara.use_effect(啟動頁面定時檢查, [頁面脈動.value])
     _ = 頁面脈動.value
 
     資料包 = tdx.取得即時資料("Taoyuan")

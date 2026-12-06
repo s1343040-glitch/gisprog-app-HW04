@@ -119,10 +119,11 @@ def _讀快照(種類, 縣市):
 
 
 def _整理站點(資料):
-    """站點 API 的 list → 每站一列：StationUID、站名、經度、緯度、車柱數。"""
+    """站點 API 的 list → 每站一列：站點代碼、站名、經度、緯度、車柱數。"""
     表 = pd.DataFrame(
         {
             "StationUID": [d["StationUID"] for d in 資料],
+            "站點代碼": [d.get("StationID") for d in 資料],
             "站名": [d["StationName"]["Zh_tw"].replace("YouBike2.0_", "") for d in 資料],
             "經度": [d["StationPosition"]["PositionLon"] for d in 資料],
             "緯度": [d["StationPosition"]["PositionLat"] for d in 資料],

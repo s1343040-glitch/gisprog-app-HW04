@@ -3,6 +3,7 @@
 執行方式：在終端機輸入 solara run app.py
 """
 
+import asyncio
 import html
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import leafmap
 import pandas as pd
 import plotly.express as px
 import solara
+import tdx
 
 DATA_PATH = Path(__file__).parent / "data" / "w3_youbike_long.csv"
 
@@ -271,6 +273,45 @@ def 響應式資料呈現(資料):
         solara.HTML(tag="div", unsafe_innerHTML=建立直向資料卡片(資料))
 
 
+def 建立摘要指標HTML(資料, 行政區名稱, 時段值, 門檻值):
+    """依既有空站統計口徑建立選定行政區與時段的摘要指標。"""
+    摘要表 = 行政區各時段摘要(資料, 行政區名稱, 門檻值)
+    本時段摘要 = 摘要表[摘要表["時段"] == 時段值]
+    if 本時段摘要.empty:
+        空站數 = 0
+        營運中站數 = 0
+        空站比例 = "—"
+    else:
+        摘要 = 本時段摘要.iloc[0]
+        空站數 = int(摘要["空站數"])
+        營運中站數 = int(摘要["總站數"])
+        空站比例 = (
+            f"{空站數 / 營運中站數:.1%}" if 營運中站數 else "—"
+        )
+
+    指標 = [
+        ("空站數", f"{空站數} 站"),
+        ("空站比例", 空站比例),
+        ("營運中站點（比例分母）", f"{營運中站數} 站"),
+    ]
+    指標HTML = "".join(
+        "<div class='summary-metric'>"
+        f"<div class='summary-metric-label'>{html.escape(標籤)}</div>"
+        f"<div class='summary-metric-value'>{html.escape(數值)}</div>"
+        "</div>"
+        for 標籤, 數值 in 指標
+    )
+    return (
+        "<section aria-label='本區本時段摘要'>"
+        "<h3>本區本時段摘要</h3>"
+        f"<div class='summary-metrics'>{指標HTML}</div>"
+        "<p class='summary-definition'>"
+        f"空站定義：可借車數 ≤ {門檻值} 輛。空站比例 = 空站數 ÷ 營運中站點數；"
+        "分母為本行政區、該時段的營運中站點總數，以不重複站點代碼計算。"
+        "</p></section>"
+    )
+
+
 @solara.component
 def Page():
     solara.Title("YouBike 空站觀察")
@@ -358,6 +399,32 @@ def Page():
         .responsive-empty {
             margin: 0;
         }
+        .summary-metrics {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 10px;
+            margin: 12px 0 8px;
+        }
+        .summary-metric {
+            padding: 10px 12px;
+            border: 1px solid #d7dce2;
+            border-radius: 4px;
+            background: #ffffff;
+        }
+        .summary-metric-label {
+            font-size: 0.9rem;
+            font-weight: 600;
+        }
+        .summary-metric-value {
+            margin-top: 4px;
+            font-size: 1.3rem;
+            font-weight: 700;
+            line-height: 1.2;
+        }
+        .summary-definition {
+            margin: 8px 0 16px;
+            line-height: 1.5;
+        }
         @media (max-width: 959px) {
             .responsive-page .responsive-table-desktop {
                 display: none !important;
@@ -392,6 +459,12 @@ def Page():
         )
 
         站點 = 指定行政區時段站點(df, 行政區.value, 時段.value)
+        solara.HTML(
+            tag="div",
+            unsafe_innerHTML=建立摘要指標HTML(
+                df, 行政區.value, 時段.value, 門檻.value
+            ),
+        )
         地圖站點 = 指定行政區時段站點(全部資料, 行政區.value, 時段.value)
         地圖, 無座標站數 = 建立站點地圖(地圖站點)
         solara.Markdown(f"## {行政區.value}・{時段.value}站點分布")
@@ -547,3 +620,221 @@ def Page():
         solara.Markdown(
             f"資料時間（目前選定時段快照）：{'、'.join(快照時間們) or '無資料'}。"
         )
+
+
+def 時間顯示(時間):
+    """將 TDX 資料時間轉成台北時間文字。"""
+    if 時間 is None or pd.isna(時間):
+        return "無資料"
+    時間 = pd.Timestamp(時間)
+    if 時間.tzinfo is None:
+        時間 = 時間.tz_localize(tdx.TW)
+    else:
+        時間 = 時間.tz_convert(tdx.TW)
+    return 時間.strftime("%Y-%m-%d %H:%M:%S（UTC%z，台北時間）")
+
+
+def 數量顯示(數量, 單位):
+    if pd.isna(數量):
+        return "資料缺漏"
+    return f"{int(數量)} {單位}"
+
+
+def 建立桃園站點地圖(站點):
+    """建立桃園站點狀態地圖及色盲友善圖例。"""
+    有座標站點 = 站點.dropna(subset=["緯度", "經度"])
+    if 有座標站點.empty:
+        return None
+
+    地圖 = leafmap.Map(
+        center=[有座標站點["緯度"].mean(), 有座標站點["經度"].mean()],
+        zoom=11,
+        height="520px",
+        width="100%",
+        basemap="OpenStreetMap",
+    )
+    地圖.layout.min_width = "0"
+    地圖.layout.max_width = "100%"
+    緯度界線 = [有座標站點["緯度"].min(), 有座標站點["緯度"].max()]
+    經度界線 = [有座標站點["經度"].min(), 有座標站點["經度"].max()]
+    if len(有座標站點) > 1:
+        地圖.fit_bounds(
+            [[緯度界線[0], 經度界線[0]], [緯度界線[1], 經度界線[1]]]
+        )
+    else:
+        地圖.zoom = 15
+
+    for _, 站 in 有座標站點.iterrows():
+        狀態 = 站["狀態"]
+        站名 = html.escape(str(站["站名"]))
+        popup = ipywidgets.HTML(
+            value=(
+                f"<b>站名：</b>{站名}<br><b>狀態：</b>{狀態}"
+                f"<br><b>可借車：</b>{數量顯示(站['可借車'], '輛')}"
+                f"<br><b>可還空位：</b>{數量顯示(站['可還空位'], '格')}"
+            )
+        )
+        地圖.add(
+            ipyleaflet.Marker(
+                location=(站["緯度"], 站["經度"]),
+                icon=ipyleaflet.DivIcon(
+                    html=建立狀態圖示(狀態),
+                    icon_size=(28, 28),
+                    icon_anchor=(14, 14),
+                    class_name="station-status-icon",
+                ),
+                title=str(站["站名"]),
+                popup=popup,
+            )
+        )
+
+    圖例項目 = "".join(
+        "<div style='display:flex;align-items:center;gap:8px;'>"
+        f"{建立狀態圖示(狀態)}<span>{狀態}</span></div>"
+        for 狀態 in 狀態樣式
+    )
+    圖例 = ipywidgets.HTML(
+        value=(
+            "<div style='background:#ffffff;padding:8px 10px;border:1px solid #777;"
+            "border-radius:4px;color:#222;font-size:13px;'>"
+            "<strong>站點狀態</strong>"
+            f"<div style='display:grid;gap:4px;margin-top:6px;'>{圖例項目}</div>"
+            "</div>"
+        )
+    )
+    地圖.add(ipyleaflet.WidgetControl(widget=圖例, position="bottomright"))
+    return 地圖
+
+
+@solara.component
+def Page():
+    solara.Title("桃園市 YouBike 2.0 即時站點狀況")
+    solara.Style(
+        """
+        .taoyuan-page, .taoyuan-page * { box-sizing: border-box; }
+        .taoyuan-page { width: 100%; max-width: 100%; min-width: 0; }
+        .taoyuan-page .leaflet-container,
+        .taoyuan-page .plotly-graph-div,
+        .taoyuan-page .js-plotly-plot { width: 100% !important; max-width: 100%; }
+        .taoyuan-metric {
+            min-width: 0;
+            padding: 10px 12px;
+            border: 1px solid #d7dce2;
+            border-radius: 4px;
+            background: #ffffff;
+        }
+        .taoyuan-metric-value { font-size: 1.35rem; font-weight: 700; }
+        """
+    )
+
+    頁面脈動 = solara.use_reactive(0)
+
+    def 啟動頁面定時檢查():
+        async def 定時檢查():
+            while True:
+                await asyncio.sleep(60)
+                頁面脈動.value += 1
+
+        工作 = asyncio.get_running_loop().create_task(定時檢查())
+        return 工作.cancel
+
+    solara.use_effect(啟動頁面定時檢查, [])
+    _ = 頁面脈動.value
+
+    資料包 = tdx.取得即時資料("Taoyuan")
+    站點 = 資料包["表"]
+    資料時間 = 時間顯示(資料包["資料時間"])
+    下次更新 = 時間顯示(資料包["下次更新"])
+    抓取時間 = 資料包["抓取時間"]
+    狀態順序 = ["空車", "滿站", "正常", "暫停營運"]
+    狀態顏色 = {狀態: 狀態樣式[狀態]["顏色"] for 狀態 in 狀態順序}
+    營運站點 = 站點[站點["狀態"] != "暫停營運"]
+    空車站數 = int((站點["狀態"] == "空車").sum())
+    滿站站數 = int((站點["狀態"] == "滿站").sum())
+    營運站數 = len(營運站點)
+    空車比例 = f"{空車站數 / 營運站數:.1%}" if 營運站數 else "—"
+
+    solara.Markdown("# 桃園市 YouBike 2.0 即時站點狀況")
+    with solara.ColumnsResponsive(12, medium=3):
+        for 標籤, 數值 in [
+            ("站點總數", f"{len(站點)} 站"),
+            ("空車站數", f"{空車站數} 站"),
+            ("空車比例", 空車比例),
+            ("滿站數", f"{滿站站數} 站"),
+        ]:
+            with solara.Column(classes=["taoyuan-metric"]):
+                solara.Markdown(f"**{標籤}**")
+                solara.Markdown(f"<div class='taoyuan-metric-value'>{數值}</div>")
+    solara.Markdown(
+        f"空車比例 = 空車站數 ÷ 營運站數（{營運站數} 站）。"
+        "分母為本次桃園資料中 `ServiceStatus = 1` 的站點數；暫停營運站不納入。"
+    )
+
+    if tdx.即時模式:
+        solara.Markdown(
+            f"**資料時間（TDX UpdateTime）：** {資料時間}  \n"
+            f"**下次更新時間：** {下次更新}"
+        )
+        if 抓取時間 is None:
+            solara.Markdown("目前尚無成功的即時更新，畫面暫以快照資料呈現。")
+    else:
+        solara.Markdown(
+            f"**資料時間（快照內 TDX UpdateTime）：** {資料時間}  \n"
+            "**下次更新時間：** 未排定（目前使用快照，不會自動呼叫 TDX）"
+        )
+    solara.Markdown(
+        "即時模式排程：台北時間 07:00–10:00、16:00–21:00，每 10 分鐘更新一次。"
+    )
+    if 資料包["錯誤"]:
+        solara.Markdown(f"**更新狀態：** {html.escape(資料包['錯誤'])}")
+    if 資料包["沒有座標"]:
+        solara.Markdown(f"有 {資料包['沒有座標']} 個站點資料缺少座標，未顯示於地圖。")
+
+    solara.Markdown("## 桃園市站點分布")
+    地圖 = solara.use_memo(
+        lambda: 建立桃園站點地圖(站點),
+        dependencies=[抓取時間, 資料時間, len(站點)],
+    )
+    if 地圖 is None:
+        solara.Markdown("目前沒有包含座標的站點資料。")
+    else:
+        solara.display(地圖)
+    solara.Markdown(
+        "底圖來源：[OpenStreetMap 貢獻者]"
+        "(https://www.openstreetmap.org/copyright)。"
+    )
+
+    狀態計數 = 站點["狀態"].value_counts().reindex(狀態順序, fill_value=0)
+    狀態圖 = px.bar(
+        x=狀態計數.index,
+        y=狀態計數.values,
+        color=狀態計數.index,
+        color_discrete_map=狀態顏色,
+        labels={"x": "站點狀態", "y": "站點數", "color": "站點狀態"},
+        title="各站點狀態數量",
+    )
+    狀態圖.update_layout(showlegend=False, margin={"l": 20, "r": 20, "t": 55, "b": 20})
+
+    可借排序 = 站點.dropna(subset=["可借車"]).nlargest(15, "可借車")
+    可借圖 = px.bar(
+        可借排序.sort_values("可借車"),
+        x="可借車",
+        y="站名",
+        orientation="h",
+        labels={"可借車": "可借車數（輛）", "站名": "站點"},
+        title="目前可借車數最多的 15 個站點",
+    )
+    可借圖.update_layout(
+        yaxis={"categoryorder": "total ascending"},
+        margin={"l": 20, "r": 20, "t": 55, "b": 20},
+    )
+    with solara.ColumnsResponsive(12, medium=6):
+        with solara.Column():
+            solara.FigurePlotly(狀態圖)
+        with solara.Column():
+            solara.FigurePlotly(可借圖)
+
+    solara.Markdown(
+        "資料來源：交通部 TDX 運輸資料流通服務平台，YouBike 2.0 桃園市站點與即時資料；"
+        "站點狀態及可借、可還數量取自 TDX。"
+    )

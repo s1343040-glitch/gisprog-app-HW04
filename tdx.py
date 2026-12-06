@@ -26,9 +26,10 @@ API_BASE = "https://tdx.transportdata.tw/api/basic/v2/Bike"
 快照資料夾 = Path(__file__).parent / "data" / "snapshot"
 
 即時模式 = os.environ.get("TDX_MODE", "").strip().lower() == "live"
-快取分鐘 = 10  # 即時資料 10 分鐘內抓過就不再呼叫（TDX 每 1 分鐘更新一次，10 分鐘是額度與即時性的取捨）
+快取分鐘 = 10  # 通勤時段即時資料每 10 分鐘最多呼叫一次
 站點快取小時 = 24  # 站點位置很少變動，一天抓一次就好
-失敗後等幾分鐘 = 2  # 呼叫失敗後先等 2 分鐘再試，避免每個使用者都去重試、碰到每分鐘 5 次的上限
+失敗後等幾分鐘 = 10  # 失敗後仍遵守每 10 分鐘一次的更新間隔
+更新時段 = ((7, 10), (16, 21))  # Asia/Taipei 本地時間，結束時間不包含
 
 # $select：只拿 App 用得到的欄位，傳輸量比較小（臺中市即時資料 gzip 後 29.8 KB → 19.1 KB，2026-11-19 實測）
 即時欄位 = "StationUID,ServiceStatus,AvailableRentBikes,AvailableReturnBikes,SrcUpdateTime,UpdateTime"
@@ -38,6 +39,32 @@ _token = {"value": None, "expires": 0.0}
 _快取 = {}  # 縣市代碼 → 這個縣市的站點、即時資料、抓取時間、錯誤訊息
 _鎖 = threading.Lock()  # 同一時間只讓一個使用者去更新快取，其他人等它更新完直接用
 呼叫紀錄 = []  # 這次啟動後的每一次 API 呼叫（時間、種類、狀態碼、gzip KB），用來核對會員中心的使用統計
+
+
+def 下一次更新時間(現在=None, 間隔分鐘=快取分鐘):
+    """回傳依台北時間計算的下一個更新時間；通勤時段外跳到下一個時段。"""
+    現在 = 現在 or datetime.now(TW)
+    if 現在.tzinfo is None:
+        現在 = 現在.replace(tzinfo=TW)
+    else:
+        現在 = 現在.astimezone(TW)
+
+    for 開始小時, 結束小時 in 更新時段:
+        開始 = 現在.replace(hour=開始小時, minute=0, second=0, microsecond=0)
+        結束 = 現在.replace(hour=結束小時, minute=0, second=0, microsecond=0)
+        if 開始 <= 現在 < 結束:
+            預計更新 = 現在 + timedelta(minutes=間隔分鐘)
+            if 預計更新 < 結束:
+                return 預計更新
+
+    for 開始小時, _ in 更新時段:
+        開始 = 現在.replace(hour=開始小時, minute=0, second=0, microsecond=0)
+        if 現在 < 開始:
+            return 開始
+
+    明天 = 現在 + timedelta(days=1)
+    開始小時 = 更新時段[0][0]
+    return 明天.replace(hour=開始小時, minute=0, second=0, microsecond=0)
 
 
 def _取得token(重新取得=False):
@@ -167,14 +194,21 @@ def _更新即時(快取, 縣市, 現在):
     """到了下次更新時間才呼叫 API。成功就換掉舊資料；失敗就保留上一次成功的資料，並記下錯誤。"""
     if 現在 < 快取.get("下次更新", 現在):
         return
+    if not any(
+        現在.replace(tzinfo=None).time() >= datetime(現在.year, 現在.month, 現在.day, 開始).time()
+        and 現在.replace(tzinfo=None).time() < datetime(現在.year, 現在.month, 現在.day, 結束).time()
+        for 開始, 結束 in 更新時段
+    ):
+        快取["下次更新"] = 下一次更新時間(現在)
+        return
     try:
         快取["即時"] = _整理即時(_呼叫("Availability", 縣市, 即時欄位))
         快取["抓取時間"] = 現在
         快取["錯誤"] = None
-        快取["下次更新"] = 現在 + timedelta(minutes=快取分鐘)
+        快取["下次更新"] = 下一次更新時間(現在, 快取分鐘)
     except Exception as e:
         快取["錯誤"] = f"{現在:%H:%M} 更新失敗：{_錯誤說明(e)}"
-        快取["下次更新"] = 現在 + timedelta(minutes=失敗後等幾分鐘)
+        快取["下次更新"] = 下一次更新時間(現在, 失敗後等幾分鐘)
         print(快取["錯誤"], repr(e), flush=True)  # 完整的錯誤只印在 Logs，畫面上顯示看得懂的原因
         if "即時" not in 快取:  # 剛啟動就失敗，手上沒有任何資料：先顯示快照，並清楚標示
             快取["即時"] = _整理即時(_讀快照("Availability", 縣市))
@@ -194,10 +228,11 @@ def 取得即時資料(縣市):
             快取["即時"] = _整理即時(_讀快照("Availability", 縣市))
             快取["抓取時間"] = None
             快取["錯誤"] = None
+            快取["下次更新"] = 下一次更新時間(現在)
         即時, 站點 = 快取["即時"], 快取["站點"]
         錯誤 = 快取.get("錯誤")
         抓取時間 = 快取.get("抓取時間")
-        下次更新 = 快取.get("下次更新") if 即時模式 else None
+        下次更新 = 快取.get("下次更新")
 
     表 = 即時.merge(站點, on="StationUID", how="left", indicator=True)
     沒有座標 = int((表["_merge"] == "left_only").sum())  # 即時資料有、站點資料沒有：新設站或代碼不一致

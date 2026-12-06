@@ -879,11 +879,6 @@ def Page():
             with solara.Column(classes=["taoyuan-metric"]):
                 solara.Markdown(f"**{標籤}**")
                 solara.Markdown(f"<div class='taoyuan-metric-value'>{數值}</div>")
-    solara.Markdown(
-        f"空車比例 = 空車站數 ÷ 營運站數（{營運站數} 站）。"
-        "分母為本次桃園資料中 `ServiceStatus = 1` 的站點數；暫停營運站不納入。"
-    )
-
     if tdx.即時模式:
         solara.Markdown(
             f"**資料時間（TDX UpdateTime）：** {資料時間}  \n"
@@ -960,6 +955,54 @@ def Page():
             solara.FigurePlotly(狀態圖)
         with solara.Column(classes=["taoyuan-chart"]):
             solara.FigurePlotly(可借圖)
+
+    其他營運站數 = max(營運站數 - 空車站數, 0)
+    空車比例數值 = 空車站數 / 營運站數 if 營運站數 else 0
+    其他營運比例 = 其他營運站數 / 營運站數 if 營運站數 else 0
+    空車比例資料 = pd.DataFrame(
+        {
+            "站點類型": ["空車站", "其他營運站"],
+            "比例": [空車比例數值, 其他營運比例],
+            "站點數": [空車站數, 其他營運站數],
+            "統計範圍": ["營運站點"] * 2,
+        }
+    )
+    空車比例圖 = px.bar(
+        空車比例資料,
+        x="比例",
+        y="統計範圍",
+        color="站點類型",
+        custom_data=["站點數"],
+        color_discrete_map={"空車站": "#0072B2", "其他營運站": "#D6DEE5"},
+        labels={"比例": "營運站點比例", "統計範圍": "", "站點類型": "站點類型"},
+        title="空車站比例",
+    )
+    空車比例圖.update_traces(
+        hovertemplate=(
+            "<b>%{fullData.name}</b><br>"
+            "占營運站點：%{x:.1%}<br>"
+            "站點數：%{customdata[0]} 站<extra></extra>"
+        )
+    )
+    空車比例圖.update_layout(
+        barmode="stack",
+        autosize=True,
+        width=None,
+        height=190,
+        xaxis={"range": [0, 1], "tickformat": ".0%", "title": "營運站點比例"},
+        yaxis={"showticklabels": False, "title": ""},
+        legend={"orientation": "h", "y": -0.3},
+        margin={"l": 12, "r": 16, "t": 55, "b": 48},
+    )
+    solara.Markdown("## 空車站比例")
+    if 營運站數:
+        solara.Markdown(
+            f"空車站數 {空車站數} ÷ 營運站數 {營運站數} = {空車比例}。"
+            "分母為本次桃園資料中 `ServiceStatus = 1` 的站點數；暫停營運站不納入。"
+        )
+    else:
+        solara.Markdown("目前沒有營運中的站點，無法計算空車比例。")
+    solara.FigurePlotly(空車比例圖)
 
     solara.Markdown(
         "資料來源：交通部 TDX 運輸資料流通服務平台，YouBike 2.0 桃園市站點與即時資料；"

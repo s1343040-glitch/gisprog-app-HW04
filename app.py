@@ -920,27 +920,40 @@ def Page():
 
     狀態計數 = 站點["狀態"].value_counts().reindex(狀態順序, fill_value=0)
     狀態圖 = px.bar(
-        x=狀態計數.index,
-        y=狀態計數.values,
+        x=狀態計數.values,
+        y=狀態計數.index,
+        orientation="h",
         color=狀態計數.index,
         color_discrete_map=狀態顏色,
-        labels={"x": "站點狀態", "y": "站點數", "color": "站點狀態"},
+        labels={"x": "站點數", "y": "站點狀態", "color": "站點狀態"},
         title="各站點狀態數量",
     )
-    狀態圖.update_layout(showlegend=False, margin={"l": 20, "r": 20, "t": 55, "b": 20})
+    狀態圖.update_layout(
+        showlegend=False,
+        autosize=True,
+        width=None,
+        yaxis={"categoryorder": "array", "categoryarray": 狀態順序[::-1]},
+        margin={"l": 82, "r": 16, "t": 55, "b": 32},
+    )
 
     可借排序 = 站點.dropna(subset=["可借車"]).nlargest(15, "可借車")
+    可借排序["圖表站名"] = 可借排序["站名"].astype(str).apply(
+        lambda 站名: 站名 if len(站名) <= 8 else f"{站名[:8]}…"
+    )
     可借圖 = px.bar(
         可借排序.sort_values("可借車"),
         x="可借車",
-        y="站名",
+        y="圖表站名",
         orientation="h",
-        labels={"可借車": "可借車數（輛）", "站名": "站點"},
+        hover_name="站名",
+        labels={"可借車": "可借車數（輛）", "圖表站名": "站點"},
         title="目前可借車數最多的 15 個站點",
     )
     可借圖.update_layout(
+        autosize=True,
+        width=None,
         yaxis={"categoryorder": "total ascending"},
-        margin={"l": 20, "r": 20, "t": 55, "b": 20},
+        margin={"l": 78, "r": 16, "t": 55, "b": 32},
     )
     with solara.ColumnsResponsive(12, medium=6):
         with solara.Column(classes=["taoyuan-chart"]):
